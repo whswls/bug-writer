@@ -432,6 +432,14 @@
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   @media (prefers-reduced-motion:reduce){#toast{transition:none}}
   .placeholder{color:#B4BAC4}
+  /* 첨부 파일 선택: 브라우저 기본 버튼 대신 툴킷 공통 스타일 */
+  .evidence-picker{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .evidence-picker input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%)}
+  .evidence-picker label{display:inline-flex;align-items:center;gap:7px;padding:9px 15px;border:1px solid var(--accent);border-radius:8px;background:var(--accent-soft);color:var(--accent);font-size:.85rem;font-weight:700;cursor:pointer;transition:background-color .15s,border-color .15s}
+  .evidence-picker label:hover{background:#CBE9DE}
+  .evidence-picker input:focus-visible + label{outline:2px solid var(--accent);outline-offset:3px}
+  .evidence-picker .evidence-count{font-size:.82rem;color:var(--muted)}
+  body.dark .evidence-picker label:hover{background:#205543}
 </style>
 </head>
 <body>
@@ -675,6 +683,18 @@
     <div class="card">
       <h2>Description <button class="h2btn" id="btnEditor" type="button">⚙ 섹션 설정</button></h2>
       <div id="descArea"></div>
+    </div>
+
+    <div class="card" id="attachmentCard">
+      <h2>첨부 이미지/영상</h2>
+      <div class="hint" style="margin-bottom:10px">이미지는 ‘이미지 복사’ 후 Jira에 붙여넣고, 영상은 별도로 첨부해 주세요.</div>
+      <div class="evidence-picker">
+        <input type="file" id="evidenceFiles" accept="image/*,video/*" multiple aria-label="재현 이미지 또는 영상 선택">
+        <label for="evidenceFiles">＋ 이미지/영상 추가</label>
+        <span class="evidence-count" id="evidenceCount" aria-live="polite">선택된 파일 없음</span>
+      </div>
+      <div id="evidenceList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-top:12px"></div>
+      <div class="hint" id="evidenceHint" style="margin-top:8px">첨부 파일은 이슈 저장 시 함께 보관됩니다. (JSON 백업 제외)</div>
     </div>
 
     <!-- 이슈 작성 내역: 설정과 별도 로컬 저장 -->
@@ -1423,7 +1443,75 @@
     var s = scopeText();
     return "[" + state.cat + "][" + state.plat + "] " + c + (s ? " (" + s + ")" : "");
   }
-  function descText(){
+  /* 첨부 증빙: 저장된 이슈별 IndexedDB 보관 (Jira 업로드와는 별개) */
+  var evidenceItems = [];
+  function clearEvidence(){
+    evidenceItems.forEach(function(item){URL.revokeObjectURL(item.url);});
+    evidenceItems = [];
+    $("evidenceFiles").value = "";
+    renderEvidence();
+  }
+  function renderEvidence(){
+    var count = $("evidenceCount");
+    if(count) count.textContent = evidenceItems.length ? "첨부 파일 " + evidenceItems.length + "개" : "선택된 파일 없음";
+    var list = $("evidenceList");
+    list.replaceChildren();
+    evidenceItems.forEach(function(item, index){
+      var box=document.createElement("div");
+      box.style.cssText="border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0";
+      var media=document.createElement(item.file.type.startsWith("video/")?"video":"img");
+      media.src=item.url;
+      media.style.cssText="width:100%;height:100px;object-fit:contain;border-radius:5px;background:var(--bg)";
+      if(media.tagName==="VIDEO"){media.controls=true;media.preload="metadata";}
+      box.appendChild(media);
+      var name=document.createElement("div");name.textContent=item.file.name;
+      name.title=item.file.name;name.style.cssText="font-size:.75rem;overflow-wrap:anywhere;margin:5px 0";
+      box.appendChild(name);
+      var del=document.createElement("button");del.type="button";del.className="btn sm ghost";
+      del.textContent="제거";del.addEventListener("click",function(){
+        URL.revokeObjectURL(item.url);evidenceItems.splice(index,1);renderEvidence();update();
+      });
+      if(item.file.type.startsWith("image/")){
+        var copyBtn=document.createElement("button");
+        copyBtn.type="button";copyBtn.className="btn sm";
+        copyBtn.textContent="이미지 복사";
+        copyBtn.style.marginRight="6px";
+        copyBtn.addEventListener("click",function(){copyEvidenceImage(item.file);});
+        box.appendChild(copyBtn);
+      }
+      box.appendChild(del);list.appendChild(box);
+    });
+  }
+  async function copyEvidenceImage(file){
+    if(!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem==="undefined"){
+      alert("이미지 복사를 지원하지 않는 환경입니다. Chrome/Edge의 HTTPS 페이지에서 시도해 주세요.");
+      return;
+    }
+    try{
+      // 브라우저 클립보드의 PNG 형식으로 변환 (JPEG, WEBP 등도 지원)
+      var imageBitmap=await createImageBitmap(file);
+      var canvas=document.createElement("canvas");
+      canvas.width=imageBitmap.width;canvas.height=imageBitmap.height;
+      var ctx=canvas.getContext("2d");
+      ctx.drawImage(imageBitmap,0,0);
+      if(imageBitmap.close)imageBitmap.close();
+      var png=await new Promise(function(resolve,reject){
+        canvas.toBlob(function(blob){blob?resolve(blob):reject(new Error("PNG 변환 실패"));},"image/png");
+      });
+      await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);
+      toast("이미지 복사 완료 · Jira에 붙여넣으세요");
+    }catch(e){
+      alert("이미지 복사에 실패했습니다. 브라우저의 클립보드 권한을 확인하거나 파일을 Jira에 직접 첨부해 주세요.");
+    }
+  }
+  $("evidenceFiles").addEventListener("change",function(e){
+    Array.from(e.target.files||[]).forEach(function(file){
+      if(!file.type.startsWith("image/")&&!file.type.startsWith("video/"))return;
+      evidenceItems.push({file:file,url:URL.createObjectURL(file)});
+    });
+    e.target.value="";renderEvidence();update();
+  });
+  function descText(includeEvidence){
     var vals = secValues();
     var dev = devicesText();
     /* 발생기기는 "참고사항" 섹션에 자동 추가 (없으면 마지막 섹션) */
@@ -1436,7 +1524,8 @@
         v = (v ? v + "\n" : "") + "발생기기: " + dev;
       }
       return "[" + s.title + "]\n" + (v || "-");
-    }).join("\n\n");
+    }).join("\n\n") + (includeEvidence === false ? "" : "\n\n[첨부 이미지/영상]\n" +
+      (evidenceItems.length ? evidenceItems.map(function(item){return "- " + item.file.name;}).join("\n") : "- (Jira에 별도 첨부)"));
   }
   /* ── 미리보기 ── */
   function esc(s){
@@ -1459,10 +1548,64 @@
 
     if(issueDraftReady) issueDraftQueue();
     if($("bugWarn").classList.contains("on")) showBugWarn();
-    $("pvDesc").innerHTML = esc(descText())
+    $("pvDesc").innerHTML = esc(descText(false))
       .replace(/^(\[[^\]\n]{1,30}\])$/gm, '<span class="sect">$1</span>');
   }
 
+  /* 이미지/영상은 localStorage 용량 제한을 피하기 위해 IndexedDB에 원본 Blob으로 저장 */
+  var evidenceDBPromise = null;
+  function evidenceDB(){
+    if(!evidenceDBPromise){
+      evidenceDBPromise=new Promise(function(resolve,reject){
+        if(!window.indexedDB){reject(Error("IndexedDB 미지원"));return;}
+        var req=indexedDB.open("qa-toolkit-evidence-v1",1);
+        req.onupgradeneeded=function(){
+          if(!req.result.objectStoreNames.contains("attachments"))req.result.createObjectStore("attachments");
+        };
+        req.onsuccess=function(){resolve(req.result);};
+        req.onerror=function(){reject(req.error||Error("DB 열기 실패"));};
+      }).catch(function(err){evidenceDBPromise=null;throw err;});
+    }
+    return evidenceDBPromise;
+  }
+  async function evidenceWrite(id){
+    var db=await evidenceDB();
+    var files=evidenceItems.map(function(x){return x.file;});
+    return new Promise(function(resolve,reject){
+      var tx=db.transaction("attachments","readwrite");
+      tx.objectStore("attachments").put(files,id);
+      tx.oncomplete=resolve;
+      tx.onerror=function(){reject(tx.error||Error("첨부 저장 실패"));};
+      tx.onabort=function(){reject(tx.error||Error("첨부 저장 취소"));};
+    });
+  }
+  async function evidenceRead(id){
+    var db=await evidenceDB();
+    return new Promise(function(resolve,reject){
+      var tx=db.transaction("attachments","readonly");
+      var req=tx.objectStore("attachments").get(id);
+      req.onsuccess=function(){resolve(req.result||[]);};
+      req.onerror=function(){reject(req.error||Error("첨부 불러오기 실패"));};
+    });
+  }
+  async function evidenceDelete(id){
+    var db=await evidenceDB();
+    return new Promise(function(resolve,reject){
+      var tx=db.transaction("attachments","readwrite");
+      tx.objectStore("attachments").delete(id);
+      tx.oncomplete=resolve;
+      tx.onerror=function(){reject(tx.error||Error("첨부 삭제 실패"));};
+    });
+  }
+  async function evidenceRestore(id){
+    var files=await evidenceRead(id);
+    clearEvidence();
+    files.forEach(function(file){
+      if(file && file.type && (file.type.startsWith("image/")||file.type.startsWith("video/")))
+        evidenceItems.push({file:file,url:URL.createObjectURL(file)});
+    });
+    renderEvidence();update();
+  }
   /* ── 이슈 작성 내역: 수동 저장, 기존 설정과 분리 ── */
   var ISSUE_KEY = "bugwriter-issues-v1";
   var issueItems = [];
@@ -1517,7 +1660,7 @@
       $("issueDraftStatus").textContent="이전 작성 내용 복원됨 · "+issueDate(saved.updated);
     }catch(e){$("issueDraftStatus").textContent="이전 임시저장 내용을 복원하지 못했습니다.";}
   }
-  function issueSnapshot(){ return JSON.stringify(issueData()); }
+  function issueSnapshot(){ return JSON.stringify({data:issueData(),evidence:evidenceItems.map(function(x){return [x.file.name,x.file.size,x.file.lastModified];})}); }
   function issuePersist(next){
     try { localStorage.setItem(ISSUE_KEY, JSON.stringify(next)); issueItems=next; return true; }
     catch(e){ alert("저장 공간이 부족하거나 브라우저 저장이 차단되어 저장하지 못했습니다."); return false; }
@@ -1536,8 +1679,9 @@
       var date=document.createElement("div");date.className="hint";date.textContent="수정: "+issueDate(item.updated);row.appendChild(date);
       var buttons=document.createElement("div");buttons.className="editorFoot";buttons.style.marginTop="8px";
       var load=document.createElement("button");load.className="btn sm";load.type="button";load.textContent="불러오기";
-      load.addEventListener("click",function(){
+      load.addEventListener("click",async function(){
         if(!confirm("현재 작성 중인 내용을 저장하지 않았다면 사라집니다. 불러올까요?")) return;
+        clearEvidence();
         var d=item.data;
         if(!MAP[d.cat]){alert("지원하지 않는 구분입니다.");return;}
         state.cat=d.cat;state.plat=MAP[d.cat].plats.includes(d.plat)?d.plat:MAP[d.cat].plats[0];
@@ -1546,27 +1690,33 @@
         $("scopeCustom").value=d.scopeCustom||"";$("title").value=d.title||"";
         chosenDevices=Array.isArray(d.devices)?JSON.parse(JSON.stringify(d.devices)):[];renderDeviceChips();
         document.querySelectorAll("#descArea textarea.dsec").forEach(function(t){t.value=(d.sections||{})[t.dataset.title]||"";});
-        activeIssueId=item.id;update();loadedIssueSnapshot=issueSnapshot();issueRender();toast("이슈를 불러왔어요");
+        activeIssueId=item.id;
+        try{await evidenceRestore(item.id);}
+        catch(err){alert("첨부 파일을 불러오지 못했습니다. 이슈 본문은 정상적으로 불러왔습니다.");}
+        update();loadedIssueSnapshot=issueSnapshot();issueRender();toast("이슈를 불러왔어요");
       });
       var del=document.createElement("button");del.className="btn sm ghost";del.type="button";del.textContent="삭제";
-      del.addEventListener("click",function(){if(!confirm("저장된 이슈를 삭제할까요?"))return;
-        if(issuePersist(issueItems.filter(function(x){return x.id!==item.id;}))){if(activeIssueId===item.id){activeIssueId=null;loadedIssueSnapshot=null;}issueRender();toast("삭제했어요");}
+      del.addEventListener("click",async function(){if(!confirm("저장된 이슈와 첨부 파일을 삭제할까요?"))return;
+        if(issuePersist(issueItems.filter(function(x){return x.id!==item.id;}))){if(activeIssueId===item.id){activeIssueId=null;loadedIssueSnapshot=null;}issueRender();try{await evidenceDelete(item.id);}catch(err){alert("이슈는 삭제됐지만 첨부 파일 정리에 실패했습니다.");}toast("삭제했어요");}
       });
       buttons.appendChild(load);buttons.appendChild(del);row.appendChild(buttons);list.appendChild(row);
     });
   }
-  $("issueSave").addEventListener("click",function(){
+  $("issueSave").addEventListener("click",async function(){
     if(!$("title").value.trim()){alert("제목 내용을 입력해 주세요.");return;}
     var now=Date.now();var item={id:String(now)+"-"+Math.random().toString(36).slice(2),label:fullTitle(),created:now,updated:now,data:issueData()};
+    try{await evidenceWrite(item.id);}catch(err){alert("첨부 파일 저장에 실패해 이슈를 저장하지 않았습니다. 브라우저 저장 공간을 확인해 주세요.");return;}
     if(issuePersist(issueItems.concat([item]))){activeIssueId=item.id;loadedIssueSnapshot=issueSnapshot();issueRender();toast("새 이슈를 저장했어요");}
   });
-  $("issueUpdate").addEventListener("click",function(){
+  $("issueUpdate").addEventListener("click",async function(){
     var old=issueItems.find(function(x){return x.id===activeIssueId;});if(!old)return;
     var next=issueItems.map(function(x){return x.id===activeIssueId?Object.assign({},x,{label:fullTitle(),updated:Date.now(),data:issueData()}):x;});
+    try{await evidenceWrite(activeIssueId);}catch(err){alert("첨부 파일 저장에 실패해 변경사항을 저장하지 않았습니다.");return;}
     if(issuePersist(next)){loadedIssueSnapshot=issueSnapshot();issueRender();toast("변경사항을 저장했어요");}
   });
   $("issueSearch").addEventListener("input",issueRender);
   $("issueExport").addEventListener("click",function(){
+    if(!confirm("백업 JSON에는 이슈 본문만 포함되며 이미지·영상 원본은 포함되지 않습니다. 계속 다운로드할까요?"))return;
     var blob=new Blob([JSON.stringify({type:"qa-toolkit-issues",version:1,issues:issueItems},null,2)],{type:"application/json"});
     var url=URL.createObjectURL(blob);var a=document.createElement("a");a.href=url;a.download="qa-toolkit-issues-"+new Date().toISOString().slice(0,10)+".json";a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);
   });
@@ -3304,6 +3454,7 @@
     document.querySelectorAll(".wrap input[type=checkbox]").forEach(function(el){
       if(!el.closest("#editorCard")) el.checked = false;
     });
+    clearEvidence();
     activeIssueId=null; loadedIssueSnapshot=null; issueRender();
     chosenDevices = []; renderDeviceChips();
     state.cat = "통합앱"; state.plat = "Android";
