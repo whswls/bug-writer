@@ -1782,9 +1782,9 @@
     copy(text, msg);
   }
   $("cpTitle").addEventListener("click", function(){ copyWithCheck(fullTitle(), "제목 복사 완료"); });
-  $("cpDesc").addEventListener("click", function(){ copyWithCheck(descText(), "Description 복사 완료"); });
+  $("cpDesc").addEventListener("click", function(){ copyWithCheck(descText(false), "Description 복사 완료"); });
   $("cpAll").addEventListener("click", function(){
-    copyWithCheck(fullTitle() + "\n\n" + descText(), "전체 복사 완료");
+    copyWithCheck(fullTitle() + "\n\n" + descText(false), "전체 복사 완료");
   });
 
   $("btnAddDevice").addEventListener("click", function(){
